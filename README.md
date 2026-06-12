@@ -2,73 +2,81 @@
 
 A production-style **REST API for task management, written in Go** — following the
 [REST Servers in Go](https://eli.thegreenplace.net/2021/rest-servers-in-go-part-1-standard-library/)
-series, evolving from the standard library up to a fully featured service.
+series, evolving from the standard library up to a fully featured, secured service.
 
 ## Why this project (CV value)
 - Backs the "Go" claim on my CV with a **real, runnable backend service**.
 - Idiomatic Go: clean package layout, a concurrency-safe data layer
   (`sync.Mutex`), JSON (de)serialization, strict `Content-Type` handling, and
-  HTTP routing with the **chi** router — lightweight, idiomatic and fully
-  `net/http`-compatible.
-- **Production middleware stack**: request ID, real IP, **panic recovery**,
-  request timeout, and **structured JSON logging** via the standard `log/slog`
-  (observability you can ship).
-- **Tested**: table-driven unit tests plus a race-checked concurrency test.
+  HTTP routing with the **chi** router.
+- **JWT authentication** (HS256) with **bcrypt**-hashed passwords and
+  algorithm-pinning to resist algorithm-substitution attacks.
+- **Production middleware stack**: request ID, real IP, panic recovery,
+  request timeout, and **structured JSON logging** via `log/slog`.
+- **Tested**: table-driven unit tests, security tests for the JWT layer, and a
+  race-checked concurrency test.
 - Real dependency management (`go.mod` / `go.sum`, `go get`).
-- Foundation for the high-value next steps: JWT auth, OpenAPI.
 
 ## Architecture
 ```
 go-rest-task-api/
-├── main.go                          # server wiring: router, middleware stack, routes
+├── main.go                          # server wiring: router, middleware, routes
 ├── middleware.go                    # structured (slog) request-logging middleware
+├── login.go                         # login handler, JWT auth middleware, user store
 └── internal/
+    ├── auth/
+    │   ├── auth.go                   # HS256 JWT issue/verify
+    │   └── auth_test.go
     └── taskstore/
         ├── taskstore.go             # concurrency-safe in-memory store (data layer)
-        └── taskstore_test.go        # unit + concurrency tests
+        └── taskstore_test.go
 ```
-Transport and data layers are kept separate on purpose — the same separation
-used in larger production services.
 
 ## API
-| Method | Path                        | Description               |
-|--------|-----------------------------|---------------------------|
-| POST   | `/task/`                    | Create a task (JSON body) |
-| GET    | `/task/`                    | List all tasks            |
-| DELETE | `/task/`                    | Delete all tasks          |
-| GET    | `/task/{id}`                | Get one task by id        |
-| DELETE | `/task/{id}`                | Delete one task by id     |
-| GET    | `/tag/{tag}`                | List tasks with a tag     |
-| GET    | `/due/{year}/{month}/{day}` | List tasks due on a date  |
+| Method | Path                        | Auth   | Description               |
+|--------|-----------------------------|--------|---------------------------|
+| POST   | `/login`                    | public | Exchange credentials for a JWT |
+| POST   | `/task/`                    | Bearer | Create a task (JSON body) |
+| GET    | `/task/`                    | Bearer | List all tasks            |
+| DELETE | `/task/`                    | Bearer | Delete all tasks          |
+| GET    | `/task/{id}`                | Bearer | Get one task by id        |
+| DELETE | `/task/{id}`                | Bearer | Delete one task by id     |
+| GET    | `/tag/{tag}`                | Bearer | List tasks with a tag     |
+| GET    | `/due/{year}/{month}/{day}` | Bearer | List tasks due on a date  |
 
 ## Run
 ```bash
-go run .
+JWT_SECRET="a-strong-secret" go run .
 # {"level":"INFO","msg":"server listening","addr":"localhost:8080"}
-# override the port with SERVERPORT
+# SERVERPORT overrides the port; without JWT_SECRET a dev secret is used (logged as a warning)
 ```
-Every request is logged as a structured JSON line (method, path, status, bytes,
-duration, request ID, remote IP).
 
-## Try it
+## Authentication
+Task routes require a JWT. Log in to get one, then send it as a `Bearer` header.
 ```bash
-# create a task
-curl -s -X POST localhost:8080/task/ \
+# 1. log in (demo account: admin / password123)
+TOKEN=$(curl -s -X POST localhost:8080/login \
   -H 'Content-Type: application/json' \
-  -d '{"text":"CV icin Go projesi bitir","tags":["kariyer","go"],"due":"2026-07-01T00:00:00Z"}'
+  -d '{"username":"admin","password":"password123"}' | sed -E 's/.*"token":"([^"]+)".*/\1/')
 
-curl -s localhost:8080/task/        # list all
-curl -s localhost:8080/task/0       # get by id
-curl -s localhost:8080/tag/go       # by tag
+# 2. call a protected route
+curl -s localhost:8080/task/ -H "Authorization: Bearer $TOKEN"
+
+# 3. create a task
+curl -s -X POST localhost:8080/task/ -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"finish the Go project","tags":["go"],"due":"2026-07-01T00:00:00Z"}'
 ```
+Passwords are stored only as **bcrypt** hashes; the verifier pins the signing
+algorithm to **HS256** to prevent algorithm-substitution attacks.
 
 ## Tests
 ```bash
-go test ./...          # run the unit tests
+go test ./...          # unit + security tests
 go test -race ./...    # with the race detector
 ```
-The data layer is covered by table-driven unit tests, including a concurrency
-test that verifies the store stays race-free under 100 simultaneous writers.
+The data layer has table-driven tests including a 100-goroutine concurrency
+test; the auth layer has security tests (expiry, wrong secret, tampering).
 
 ## Roadmap — the 7 parts
 - [x] **Part 1 — Standard library**: in-memory store + `net/http` routing
@@ -76,7 +84,7 @@ test that verifies the store stays race-free under 100 simultaneous writers.
 - [ ] Part 3 — Web framework (Gin) — *skipped: chi already covers routing well*
 - [ ] Part 4 — OpenAPI & Swagger
 - [x] **Part 5 — Middleware**: request ID, real IP, panic recovery, timeout, structured logging
-- [ ] Part 6 — Authentication (JWT)
+- [x] **Part 6 — Authentication (JWT)**: bcrypt login, HS256 tokens, protected routes
 - [ ] Part 7 — GraphQL
 
 **After the series (extra CV value):** persist to PostgreSQL, Dockerize, add a

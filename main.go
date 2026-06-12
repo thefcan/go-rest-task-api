@@ -1,7 +1,8 @@
 // Command go-rest-task-api is a small REST server for managing tasks.
 // Routing uses the chi router (github.com/go-chi/chi/v5) with a production-style
 // middleware stack (request ID, real IP, structured logging, panic recovery,
-// timeout). The data layer and JSON handling rely only on the standard library.
+// timeout). Task routes are protected by JWT authentication; obtain a token from
+// POST /login. The data layer and JSON handling rely only on the standard library.
 package main
 
 import (
@@ -16,16 +17,24 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/thefcan/go-rest-task-api/internal/auth"
 	"github.com/thefcan/go-rest-task-api/internal/taskstore"
 )
 
-// taskServer wraps the data store and exposes HTTP handlers over it.
+// taskServer wraps the data store, authenticator and user store, and exposes
+// HTTP handlers over them.
 type taskServer struct {
 	store *taskstore.TaskStore
+	auth  *auth.Authenticator
+	users *users
 }
 
-func NewTaskServer() *taskServer {
-	return &taskServer{store: taskstore.New()}
+func NewTaskServer(authenticator *auth.Authenticator) *taskServer {
+	return &taskServer{
+		store: taskstore.New(),
+		auth:  authenticator,
+		users: newUsers(),
+	}
 }
 
 func (ts *taskServer) createTaskHandler(w http.ResponseWriter, req *http.Request) {
@@ -127,7 +136,14 @@ func renderJSON(w http.ResponseWriter, v any) {
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
-	server := NewTaskServer()
+	secret := os.Getenv("JWT_SECRET")
+	if secret == "" {
+		secret = "dev-only-insecure-secret"
+		logger.Warn("JWT_SECRET not set; using an insecure development secret")
+	}
+	authenticator := auth.New(secret, time.Hour)
+
+	server := NewTaskServer(authenticator)
 	r := chi.NewRouter()
 
 	// Production-style middleware stack (outermost first).
@@ -137,18 +153,24 @@ func main() {
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Timeout(15 * time.Second))
 
-	// Task collection and single-task routes, grouped under /task.
-	r.Route("/task", func(r chi.Router) {
-		r.Post("/", server.createTaskHandler)
-		r.Get("/", server.getAllTasksHandler)
-		r.Delete("/", server.deleteAllTasksHandler)
-		r.Get("/{id}", server.getTaskHandler)
-		r.Delete("/{id}", server.deleteTaskHandler)
-	})
+	// Public: exchange credentials for a JWT.
+	r.Post("/login", server.loginHandler)
 
-	// Query routes.
-	r.Get("/tag/{tag}", server.tagHandler)
-	r.Get("/due/{year}/{month}/{day}", server.dueHandler)
+	// Everything below requires a valid Bearer token.
+	r.Group(func(r chi.Router) {
+		r.Use(server.authMiddleware)
+
+		r.Route("/task", func(r chi.Router) {
+			r.Post("/", server.createTaskHandler)
+			r.Get("/", server.getAllTasksHandler)
+			r.Delete("/", server.deleteAllTasksHandler)
+			r.Get("/{id}", server.getTaskHandler)
+			r.Delete("/{id}", server.deleteTaskHandler)
+		})
+
+		r.Get("/tag/{tag}", server.tagHandler)
+		r.Get("/due/{year}/{month}/{day}", server.dueHandler)
+	})
 
 	port := os.Getenv("SERVERPORT")
 	if port == "" {
