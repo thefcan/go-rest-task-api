@@ -209,6 +209,10 @@ func main() {
 	// Public: exchange credentials for a JWT.
 	r.Post("/login", server.loginHandler)
 
+	// Public: browsable API documentation (Swagger UI at /docs).
+	r.Get("/openapi.yaml", openAPIHandler)
+	r.Get("/docs", swaggerUIHandler)
+
 	// Everything below requires a valid Bearer token.
 	r.Group(func(r chi.Router) {
 		r.Use(server.authMiddleware)

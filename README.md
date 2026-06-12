@@ -27,6 +27,7 @@ go-rest-task-api/
 ├── store.go                         # Store interface (dependency inversion)
 ├── middleware.go                    # structured (slog) request-logging middleware
 ├── login.go                         # login handler, JWT auth middleware, user store
+├── docs.go                          # embedded OpenAPI spec + Swagger UI
 ├── Dockerfile                       # multi-stage build -> distroless image
 ├── docker-compose.yml               # API + PostgreSQL
 └── internal/
@@ -71,6 +72,10 @@ JWT_SECRET="a-strong-secret" go run .
 The server uses PostgreSQL when `DATABASE_URL` is set, otherwise an in-memory
 store (handy for tests and quick local runs).
 
+## API documentation
+An OpenAPI 3.0 spec is served at `/openapi.yaml`, with a browsable **Swagger UI**
+at `/docs` — both public. Open http://localhost:8080/docs in a browser.
+
 ## Authentication
 Task routes require a JWT. Log in to get one, then send it as a `Bearer` header.
 ```bash
@@ -102,7 +107,7 @@ test; the auth layer has security tests (expiry, wrong secret, tampering).
 - [x] **Part 1 — Standard library**: in-memory store + `net/http` routing
 - [x] **Part 2 — Router (chi)**: dependency management + grouped routes
 - [ ] Part 3 — Web framework (Gin) — *skipped: chi already covers routing well*
-- [ ] Part 4 — OpenAPI & Swagger
+- [x] **Part 4 — OpenAPI & Swagger**: hand-written OpenAPI 3.0 spec + embedded Swagger UI at /docs
 - [x] **Part 5 — Middleware**: request ID, real IP, panic recovery, timeout, structured logging
 - [x] **Part 6 — Authentication (JWT)**: bcrypt login, HS256 tokens, protected routes
 - [ ] Part 7 — GraphQL

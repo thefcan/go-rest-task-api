@@ -1,0 +1,217 @@
+openapi: 3.0.3
+info:
+  title: go-rest-task-api
+  description: A small, secured REST API for managing tasks, written in Go.
+  version: 1.0.0
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+security:
+  - bearerAuth: []
+paths:
+  /login:
+    post:
+      summary: Obtain a JWT
+      description: "Exchange credentials for a signed JWT. Demo account: admin / password123."
+      tags: [auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: A signed token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '401':
+          description: Invalid credentials
+  /task/:
+    post:
+      summary: Create a task
+      tags: [tasks]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewTask'
+      responses:
+        '200':
+          description: The new task id
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+        '401':
+          description: Missing or invalid token
+    get:
+      summary: List all tasks
+      tags: [tasks]
+      responses:
+        '200':
+          description: All tasks
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Task'
+        '401':
+          description: Missing or invalid token
+    delete:
+      summary: Delete all tasks
+      tags: [tasks]
+      responses:
+        '200':
+          description: Deleted
+        '401':
+          description: Missing or invalid token
+  /task/{id}:
+    get:
+      summary: Get a task by id
+      tags: [tasks]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: The task
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '404':
+          description: Not found
+        '401':
+          description: Missing or invalid token
+    delete:
+      summary: Delete a task by id
+      tags: [tasks]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Deleted
+        '404':
+          description: Not found
+        '401':
+          description: Missing or invalid token
+  /tag/{tag}:
+    get:
+      summary: List tasks with a tag
+      tags: [tasks]
+      parameters:
+        - name: tag
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Matching tasks
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Task'
+        '401':
+          description: Missing or invalid token
+  /due/{year}/{month}/{day}:
+    get:
+      summary: List tasks due on a date
+      tags: [tasks]
+      parameters:
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: month
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: day
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Matching tasks
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Task'
+        '401':
+          description: Missing or invalid token
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          example: admin
+        password:
+          type: string
+          example: password123
+    TokenResponse:
+      type: object
+      properties:
+        token:
+          type: string
+    NewTask:
+      type: object
+      required: [text, due]
+      properties:
+        text:
+          type: string
+          example: finish the Go project
+        tags:
+          type: array
+          items:
+            type: string
+          example: [go, backend]
+        due:
+          type: string
+          format: date-time
+          example: '2026-07-01T00:00:00Z'
+    Task:
+      type: object
+      properties:
+        id:
+          type: integer
+        text:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        due:
+          type: string
+          format: date-time
