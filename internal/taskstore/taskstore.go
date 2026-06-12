@@ -1,13 +1,19 @@
-// Package taskstore provides a simple, concurrency-safe in-memory store for
-// tasks. It is the data layer for the REST API and is deliberately kept
-// separate from the HTTP/transport layer.
+// Package taskstore provides a concurrency-safe in-memory implementation of the
+// task store. It is used when no database is configured. Methods take a
+// context.Context and return errors to satisfy the same interface as the
+// database-backed store, even though the in-memory store never fails.
 package taskstore
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
 )
+
+// ErrNotFound is returned when a task with the requested id does not exist.
+var ErrNotFound = errors.New("task not found")
 
 // Task is a single to-do item.
 type Task struct {
@@ -34,7 +40,7 @@ func New() *TaskStore {
 }
 
 // CreateTask creates a new task in the store and returns its id.
-func (ts *TaskStore) CreateTask(text string, tags []string, due time.Time) int {
+func (ts *TaskStore) CreateTask(_ context.Context, text string, tags []string, due time.Time) (int, error) {
 	ts.Lock()
 	defer ts.Unlock()
 
@@ -49,36 +55,36 @@ func (ts *TaskStore) CreateTask(text string, tags []string, due time.Time) int {
 
 	ts.tasks[ts.nextId] = task
 	ts.nextId++
-	return task.Id
+	return task.Id, nil
 }
 
-// GetTask retrieves a task by id. Returns an error if no such id exists.
-func (ts *TaskStore) GetTask(id int) (Task, error) {
+// GetTask retrieves a task by id, returning ErrNotFound if it does not exist.
+func (ts *TaskStore) GetTask(_ context.Context, id int) (Task, error) {
 	ts.Lock()
 	defer ts.Unlock()
 
 	t, ok := ts.tasks[id]
 	if !ok {
-		return Task{}, fmt.Errorf("task with id=%d not found", id)
+		return Task{}, fmt.Errorf("task id=%d: %w", id, ErrNotFound)
 	}
 	return t, nil
 }
 
-// DeleteTask deletes the task with the given id. Returns an error if no such id
-// exists.
-func (ts *TaskStore) DeleteTask(id int) error {
+// DeleteTask deletes the task with the given id, returning ErrNotFound if it
+// does not exist.
+func (ts *TaskStore) DeleteTask(_ context.Context, id int) error {
 	ts.Lock()
 	defer ts.Unlock()
 
 	if _, ok := ts.tasks[id]; !ok {
-		return fmt.Errorf("task with id=%d not found", id)
+		return fmt.Errorf("task id=%d: %w", id, ErrNotFound)
 	}
 	delete(ts.tasks, id)
 	return nil
 }
 
 // DeleteAllTasks removes every task from the store.
-func (ts *TaskStore) DeleteAllTasks() error {
+func (ts *TaskStore) DeleteAllTasks(_ context.Context) error {
 	ts.Lock()
 	defer ts.Unlock()
 
@@ -87,7 +93,7 @@ func (ts *TaskStore) DeleteAllTasks() error {
 }
 
 // GetAllTasks returns all tasks in the store, in arbitrary order.
-func (ts *TaskStore) GetAllTasks() []Task {
+func (ts *TaskStore) GetAllTasks(_ context.Context) ([]Task, error) {
 	ts.Lock()
 	defer ts.Unlock()
 
@@ -95,11 +101,11 @@ func (ts *TaskStore) GetAllTasks() []Task {
 	for _, task := range ts.tasks {
 		allTasks = append(allTasks, task)
 	}
-	return allTasks
+	return allTasks, nil
 }
 
 // GetTasksByTag returns all tasks that carry the given tag, in arbitrary order.
-func (ts *TaskStore) GetTasksByTag(tag string) []Task {
+func (ts *TaskStore) GetTasksByTag(_ context.Context, tag string) ([]Task, error) {
 	ts.Lock()
 	defer ts.Unlock()
 
@@ -114,22 +120,20 @@ taskloop:
 			}
 		}
 	}
-	return tasks
+	return tasks, nil
 }
 
-// GetTasksByDueDate returns all tasks due on the given calendar date, in
-// arbitrary order.
-func (ts *TaskStore) GetTasksByDueDate(year int, month time.Month, day int) []Task {
+// GetTasksByDueDate returns all tasks due on the given calendar date.
+func (ts *TaskStore) GetTasksByDueDate(_ context.Context, year int, month time.Month, day int) ([]Task, error) {
 	ts.Lock()
 	defer ts.Unlock()
 
 	var tasks []Task
-
 	for _, task := range ts.tasks {
 		y, m, d := task.Due.Date()
 		if y == year && m == month && d == day {
 			tasks = append(tasks, task)
 		}
 	}
-	return tasks
+	return tasks, nil
 }

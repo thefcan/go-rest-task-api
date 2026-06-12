@@ -1,36 +1,35 @@
 # go-rest-task-api
 
-A production-style **REST API for task management, written in Go** — following the
-[REST Servers in Go](https://eli.thegreenplace.net/2021/rest-servers-in-go-part-1-standard-library/)
-series, evolving from the standard library up to a fully featured, secured service.
+A production-style **REST API for task management, written in Go** — starting from
+the [REST Servers in Go](https://eli.thegreenplace.net/2021/rest-servers-in-go-part-1-standard-library/)
+series and hardened into a secured, database-backed service.
 
 ## Why this project (CV value)
 - Backs the "Go" claim on my CV with a **real, runnable backend service**.
-- Idiomatic Go: clean package layout, a concurrency-safe data layer
-  (`sync.Mutex`), JSON (de)serialization, strict `Content-Type` handling, and
-  HTTP routing with the **chi** router.
+- Clean architecture: a **`Store` interface** (dependency inversion) with two
+  implementations — in-memory and **PostgreSQL** (pgx) — selected at runtime.
 - **JWT authentication** (HS256) with **bcrypt**-hashed passwords and
   algorithm-pinning to resist algorithm-substitution attacks.
 - **Production middleware stack**: request ID, real IP, panic recovery,
   request timeout, and **structured JSON logging** via `log/slog`.
-- **Tested**: table-driven unit tests, security tests for the JWT layer, and a
-  race-checked concurrency test.
+- **Tested**: table-driven unit tests, JWT security tests, and a race-checked
+  concurrency test.
 - Real dependency management (`go.mod` / `go.sum`, `go get`).
 
 ## Architecture
 ```
 go-rest-task-api/
-├── main.go                          # server wiring: router, middleware, routes
+├── main.go                          # server wiring, store selection, handlers
+├── store.go                         # Store interface (dependency inversion)
 ├── middleware.go                    # structured (slog) request-logging middleware
 ├── login.go                         # login handler, JWT auth middleware, user store
 └── internal/
-    ├── auth/
-    │   ├── auth.go                   # HS256 JWT issue/verify
-    │   └── auth_test.go
-    └── taskstore/
-        ├── taskstore.go             # concurrency-safe in-memory store (data layer)
-        └── taskstore_test.go
+    ├── auth/                        # HS256 JWT issue/verify (+ tests)
+    ├── postgresstore/               # PostgreSQL implementation (pgx)
+    └── taskstore/                   # in-memory implementation (+ tests)
 ```
+The HTTP layer depends only on the `Store` interface, so swapping persistence
+backends needs no handler changes.
 
 ## API
 | Method | Path                        | Auth   | Description               |
@@ -44,11 +43,20 @@ go-rest-task-api/
 | GET    | `/tag/{tag}`                | Bearer | List tasks with a tag     |
 | GET    | `/due/{year}/{month}/{day}` | Bearer | List tasks due on a date  |
 
+## Persistence
+The server depends on a `Store` interface, so it does not care where tasks live:
+- **PostgreSQL** when `DATABASE_URL` is set — the schema is created automatically.
+- **In-memory** otherwise — handy for tests and quick local runs.
+
 ## Run
 ```bash
+# in-memory (no database needed)
 JWT_SECRET="a-strong-secret" go run .
-# {"level":"INFO","msg":"server listening","addr":"localhost:8080"}
-# SERVERPORT overrides the port; without JWT_SECRET a dev secret is used (logged as a warning)
+
+# with PostgreSQL
+DATABASE_URL="postgres://user@localhost:5432/taskapi" \
+JWT_SECRET="a-strong-secret" go run .
+# SERVERPORT overrides the port (default 8080)
 ```
 
 ## Authentication
@@ -59,13 +67,13 @@ TOKEN=$(curl -s -X POST localhost:8080/login \
   -H 'Content-Type: application/json' \
   -d '{"username":"admin","password":"password123"}' | sed -E 's/.*"token":"([^"]+)".*/\1/')
 
-# 2. call a protected route
-curl -s localhost:8080/task/ -H "Authorization: Bearer $TOKEN"
-
-# 3. create a task
+# 2. create a task
 curl -s -X POST localhost:8080/task/ -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"text":"finish the Go project","tags":["go"],"due":"2026-07-01T00:00:00Z"}'
+
+# 3. list tasks
+curl -s localhost:8080/task/ -H "Authorization: Bearer $TOKEN"
 ```
 Passwords are stored only as **bcrypt** hashes; the verifier pins the signing
 algorithm to **HS256** to prevent algorithm-substitution attacks.
@@ -87,5 +95,7 @@ test; the auth layer has security tests (expiry, wrong secret, tampering).
 - [x] **Part 6 — Authentication (JWT)**: bcrypt login, HS256 tokens, protected routes
 - [ ] Part 7 — GraphQL
 
-**After the series (extra CV value):** persist to PostgreSQL, Dockerize, add a
-GitHub Actions CI pipeline — turning this into a deployable, tested service.
+## Beyond the tutorial (production hardening)
+- [x] **PostgreSQL persistence** behind a `Store` interface (pgx); in-memory fallback
+- [ ] Docker (multi-stage image + docker-compose with Postgres)
+- [ ] GitHub Actions CI (test + build on every push)

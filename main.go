@@ -1,12 +1,13 @@
 // Command go-rest-task-api is a small REST server for managing tasks.
-// Routing uses the chi router (github.com/go-chi/chi/v5) with a production-style
-// middleware stack (request ID, real IP, structured logging, panic recovery,
-// timeout). Task routes are protected by JWT authentication; obtain a token from
-// POST /login. The data layer and JSON handling rely only on the standard library.
+// Routing uses chi with a production middleware stack; task routes are protected
+// by JWT auth (POST /login to obtain a token). Tasks are stored in PostgreSQL
+// when DATABASE_URL is set, otherwise in an in-memory store.
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -18,27 +19,42 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/thefcan/go-rest-task-api/internal/auth"
+	"github.com/thefcan/go-rest-task-api/internal/postgresstore"
 	"github.com/thefcan/go-rest-task-api/internal/taskstore"
 )
 
-// taskServer wraps the data store, authenticator and user store, and exposes
-// HTTP handlers over them.
+// taskServer wraps the store, authenticator and user store, and exposes HTTP
+// handlers over them.
 type taskServer struct {
-	store *taskstore.TaskStore
+	store Store
 	auth  *auth.Authenticator
 	users *users
 }
 
-func NewTaskServer(authenticator *auth.Authenticator) *taskServer {
+func NewTaskServer(store Store, authenticator *auth.Authenticator) *taskServer {
 	return &taskServer{
-		store: taskstore.New(),
+		store: store,
 		auth:  authenticator,
 		users: newUsers(),
 	}
 }
 
+// newStore returns a Postgres-backed store when DATABASE_URL is set, otherwise
+// an in-memory store. The returned cleanup releases any held resources.
+func newStore(ctx context.Context, logger *slog.Logger) (Store, func(), error) {
+	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
+		pg, err := postgresstore.New(ctx, dsn)
+		if err != nil {
+			return nil, nil, err
+		}
+		logger.Info("using postgres store")
+		return pg, pg.Close, nil
+	}
+	logger.Info("using in-memory store")
+	return taskstore.New(), func() {}, nil
+}
+
 func (ts *taskServer) createTaskHandler(w http.ResponseWriter, req *http.Request) {
-	// Local types to (de)serialize this endpoint's request/response.
 	type RequestTask struct {
 		Text string    `json:"text"`
 		Tags []string  `json:"tags"`
@@ -48,7 +64,6 @@ func (ts *taskServer) createTaskHandler(w http.ResponseWriter, req *http.Request
 		Id int `json:"id"`
 	}
 
-	// Enforce a JSON Content-Type.
 	mediatype, _, err := mime.ParseMediaType(req.Header.Get("Content-Type"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -67,12 +82,21 @@ func (ts *taskServer) createTaskHandler(w http.ResponseWriter, req *http.Request
 		return
 	}
 
-	id := ts.store.CreateTask(rt.Text, rt.Tags, rt.Due)
+	id, err := ts.store.CreateTask(req.Context(), rt.Text, rt.Tags, rt.Due)
+	if err != nil {
+		http.Error(w, "could not create task", http.StatusInternalServerError)
+		return
+	}
 	renderJSON(w, ResponseId{Id: id})
 }
 
 func (ts *taskServer) getAllTasksHandler(w http.ResponseWriter, req *http.Request) {
-	renderJSON(w, ts.store.GetAllTasks())
+	tasks, err := ts.store.GetAllTasks(req.Context())
+	if err != nil {
+		http.Error(w, "could not list tasks", http.StatusInternalServerError)
+		return
+	}
+	renderJSON(w, tasks)
 }
 
 func (ts *taskServer) getTaskHandler(w http.ResponseWriter, req *http.Request) {
@@ -81,9 +105,13 @@ func (ts *taskServer) getTaskHandler(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "invalid task id", http.StatusBadRequest)
 		return
 	}
-	task, err := ts.store.GetTask(id)
-	if err != nil {
+	task, err := ts.store.GetTask(req.Context(), id)
+	if errors.Is(err, taskstore.ErrNotFound) {
 		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, "could not get task", http.StatusInternalServerError)
 		return
 	}
 	renderJSON(w, task)
@@ -95,18 +123,31 @@ func (ts *taskServer) deleteTaskHandler(w http.ResponseWriter, req *http.Request
 		http.Error(w, "invalid task id", http.StatusBadRequest)
 		return
 	}
-	if err := ts.store.DeleteTask(id); err != nil {
+	err = ts.store.DeleteTask(req.Context(), id)
+	if errors.Is(err, taskstore.ErrNotFound) {
 		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, "could not delete task", http.StatusInternalServerError)
 		return
 	}
 }
 
 func (ts *taskServer) deleteAllTasksHandler(w http.ResponseWriter, req *http.Request) {
-	ts.store.DeleteAllTasks()
+	if err := ts.store.DeleteAllTasks(req.Context()); err != nil {
+		http.Error(w, "could not delete tasks", http.StatusInternalServerError)
+		return
+	}
 }
 
 func (ts *taskServer) tagHandler(w http.ResponseWriter, req *http.Request) {
-	renderJSON(w, ts.store.GetTasksByTag(chi.URLParam(req, "tag")))
+	tasks, err := ts.store.GetTasksByTag(req.Context(), chi.URLParam(req, "tag"))
+	if err != nil {
+		http.Error(w, "could not query tasks", http.StatusInternalServerError)
+		return
+	}
+	renderJSON(w, tasks)
 }
 
 func (ts *taskServer) dueHandler(w http.ResponseWriter, req *http.Request) {
@@ -119,7 +160,12 @@ func (ts *taskServer) dueHandler(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	renderJSON(w, ts.store.GetTasksByDueDate(year, time.Month(month), day))
+	tasks, err := ts.store.GetTasksByDueDate(req.Context(), year, time.Month(month), day)
+	if err != nil {
+		http.Error(w, "could not query tasks", http.StatusInternalServerError)
+		return
+	}
+	renderJSON(w, tasks)
 }
 
 // renderJSON marshals v to JSON and writes it to w.
@@ -143,7 +189,14 @@ func main() {
 	}
 	authenticator := auth.New(secret, time.Hour)
 
-	server := NewTaskServer(authenticator)
+	store, cleanup, err := newStore(context.Background(), logger)
+	if err != nil {
+		logger.Error("could not initialise store", "error", err)
+		os.Exit(1)
+	}
+	defer cleanup()
+
+	server := NewTaskServer(store, authenticator)
 	r := chi.NewRouter()
 
 	// Production-style middleware stack (outermost first).
