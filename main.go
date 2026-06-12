@@ -229,7 +229,7 @@ func main() {
 	if port == "" {
 		port = "8080"
 	}
-	addr := "localhost:" + port
+	addr := ":" + port
 
 	logger.Info("server listening", "addr", addr)
 	if err := http.ListenAndServe(addr, r); err != nil {

@@ -4,7 +4,7 @@
 
 A production-style **REST API for task management, written in Go** — starting from
 the [REST Servers in Go](https://eli.thegreenplace.net/2021/rest-servers-in-go-part-1-standard-library/)
-series and hardened into a secured, database-backed service.
+series and hardened into a secured, database-backed, containerised service.
 
 ## Why this project (CV value)
 - Backs the "Go" claim on my CV with a **real, runnable backend service**.
@@ -14,9 +14,11 @@ series and hardened into a secured, database-backed service.
   algorithm-pinning to resist algorithm-substitution attacks.
 - **Production middleware stack**: request ID, real IP, panic recovery,
   request timeout, and **structured JSON logging** via `log/slog`.
+- **Containerised**: multi-stage Docker build on a distroless base (~20 MB) and a
+  docker-compose stack with PostgreSQL.
+- **CI**: GitHub Actions runs gofmt, vet, race tests and build on every push.
 - **Tested**: table-driven unit tests, JWT security tests, and a race-checked
   concurrency test.
-- Real dependency management (`go.mod` / `go.sum`, `go get`).
 
 ## Architecture
 ```
@@ -25,6 +27,8 @@ go-rest-task-api/
 ├── store.go                         # Store interface (dependency inversion)
 ├── middleware.go                    # structured (slog) request-logging middleware
 ├── login.go                         # login handler, JWT auth middleware, user store
+├── Dockerfile                       # multi-stage build -> distroless image
+├── docker-compose.yml               # API + PostgreSQL
 └── internal/
     ├── auth/                        # HS256 JWT issue/verify (+ tests)
     ├── postgresstore/               # PostgreSQL implementation (pgx)
@@ -45,21 +49,27 @@ backends needs no handler changes.
 | GET    | `/tag/{tag}`                | Bearer | List tasks with a tag     |
 | GET    | `/due/{year}/{month}/{day}` | Bearer | List tasks due on a date  |
 
-## Persistence
-The server depends on a `Store` interface, so it does not care where tasks live:
-- **PostgreSQL** when `DATABASE_URL` is set — the schema is created automatically.
-- **In-memory** otherwise — handy for tests and quick local runs.
+## Run with Docker (recommended)
+The whole stack (API + PostgreSQL) starts with one command:
+```bash
+docker compose up --build
+# API on http://localhost:8080, PostgreSQL in a sibling container
+```
+The image is a multi-stage build on a distroless base (~20 MB, no shell, runs as
+a non-root user).
 
-## Run
+## Run locally (without Docker)
 ```bash
 # in-memory (no database needed)
 JWT_SECRET="a-strong-secret" go run .
 
-# with PostgreSQL
+# with a local PostgreSQL
 DATABASE_URL="postgres://user@localhost:5432/taskapi" \
 JWT_SECRET="a-strong-secret" go run .
 # SERVERPORT overrides the port (default 8080)
 ```
+The server uses PostgreSQL when `DATABASE_URL` is set, otherwise an in-memory
+store (handy for tests and quick local runs).
 
 ## Authentication
 Task routes require a JWT. Log in to get one, then send it as a `Bearer` header.
@@ -99,5 +109,5 @@ test; the auth layer has security tests (expiry, wrong secret, tampering).
 
 ## Beyond the tutorial (production hardening)
 - [x] **PostgreSQL persistence** behind a `Store` interface (pgx); in-memory fallback
-- [ ] Docker (multi-stage image + docker-compose with Postgres)
-- [ ] GitHub Actions CI (test + build on every push)
+- [x] **Docker** (multi-stage distroless image + docker-compose with Postgres)
+- [x] **GitHub Actions CI** (gofmt, vet, race tests, build on every push)
