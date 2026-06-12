@@ -8,14 +8,15 @@ series, evolving from the standard library up to a fully featured service.
 - Backs the "Go" claim on my CV with a **real, runnable backend service**.
 - Idiomatic Go: clean package layout, a concurrency-safe data layer
   (`sync.Mutex`), JSON (de)serialization, strict `Content-Type` handling, and
-  HTTP routing with the modern **Go 1.22+ `net/http.ServeMux`** (method +
-  path-wildcard routing) — **zero third-party dependencies**.
+  HTTP routing with the **chi** router — lightweight, idiomatic and fully
+  `net/http`-compatible.
+- Real dependency management (`go.mod` / `go.sum`, `go get`).
 - Foundation for the high-value next steps: middleware, JWT auth, OpenAPI.
 
 ## Architecture
 ```
 go-rest-task-api/
-├── main.go                    # HTTP server: routing + handlers (transport layer)
+├── main.go                    # HTTP server: chi routing + handlers (transport layer)
 └── internal/
     └── taskstore/
         └── taskstore.go       # concurrency-safe in-memory store (data layer)
@@ -53,8 +54,8 @@ curl -s localhost:8080/tag/go       # by tag
 ```
 
 ## Roadmap — the 7 parts
-- [x] **Part 1 — Standard library**: in-memory store + `net/http` routing  *(done)*
-- [ ] Part 2 — Router package (gorilla/mux or chi)
+- [x] **Part 1 — Standard library**: in-memory store + `net/http` routing
+- [x] **Part 2 — Router (chi)**: dependency management + grouped routes
 - [ ] Part 3 — Web framework (Gin)
 - [ ] Part 4 — OpenAPI & Swagger
 - [ ] Part 5 — Middleware (logging, panic recovery)

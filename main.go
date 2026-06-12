@@ -1,6 +1,6 @@
-// Command go-rest-task-api is a small REST server for managing tasks, built
-// with only the Go standard library. Routing uses the Go 1.22+ net/http
-// ServeMux, which supports method- and wildcard-based patterns natively.
+// Command go-rest-task-api is a small REST server for managing tasks.
+// Routing uses the chi router (github.com/go-chi/chi/v5); the data layer and
+// JSON handling rely only on the standard library.
 package main
 
 import (
@@ -11,6 +11,8 @@ import (
 	"os"
 	"strconv"
 	"time"
+
+	"github.com/go-chi/chi/v5"
 
 	"github.com/thefcan/go-rest-task-api/internal/taskstore"
 )
@@ -68,7 +70,7 @@ func (ts *taskServer) getAllTasksHandler(w http.ResponseWriter, req *http.Reques
 func (ts *taskServer) getTaskHandler(w http.ResponseWriter, req *http.Request) {
 	log.Printf("handling get task at %s\n", req.URL.Path)
 
-	id, err := strconv.Atoi(req.PathValue("id"))
+	id, err := strconv.Atoi(chi.URLParam(req, "id"))
 	if err != nil {
 		http.Error(w, "invalid task id", http.StatusBadRequest)
 		return
@@ -84,7 +86,7 @@ func (ts *taskServer) getTaskHandler(w http.ResponseWriter, req *http.Request) {
 func (ts *taskServer) deleteTaskHandler(w http.ResponseWriter, req *http.Request) {
 	log.Printf("handling delete task at %s\n", req.URL.Path)
 
-	id, err := strconv.Atoi(req.PathValue("id"))
+	id, err := strconv.Atoi(chi.URLParam(req, "id"))
 	if err != nil {
 		http.Error(w, "invalid task id", http.StatusBadRequest)
 		return
@@ -102,15 +104,15 @@ func (ts *taskServer) deleteAllTasksHandler(w http.ResponseWriter, req *http.Req
 
 func (ts *taskServer) tagHandler(w http.ResponseWriter, req *http.Request) {
 	log.Printf("handling tasks by tag at %s\n", req.URL.Path)
-	renderJSON(w, ts.store.GetTasksByTag(req.PathValue("tag")))
+	renderJSON(w, ts.store.GetTasksByTag(chi.URLParam(req, "tag")))
 }
 
 func (ts *taskServer) dueHandler(w http.ResponseWriter, req *http.Request) {
 	log.Printf("handling tasks by due at %s\n", req.URL.Path)
 
-	year, errY := strconv.Atoi(req.PathValue("year"))
-	month, errM := strconv.Atoi(req.PathValue("month"))
-	day, errD := strconv.Atoi(req.PathValue("day"))
+	year, errY := strconv.Atoi(chi.URLParam(req, "year"))
+	month, errM := strconv.Atoi(chi.URLParam(req, "month"))
+	day, errD := strconv.Atoi(chi.URLParam(req, "day"))
 	if errY != nil || errM != nil || errD != nil ||
 		month < int(time.January) || month > int(time.December) {
 		http.Error(w, "expect /due/<year>/<month>/<day> with valid values", http.StatusBadRequest)
@@ -133,20 +135,20 @@ func renderJSON(w http.ResponseWriter, v any) {
 
 func main() {
 	server := NewTaskServer()
-	mux := http.NewServeMux()
+	r := chi.NewRouter()
 
-	// Collection routes.
-	mux.HandleFunc("POST /task/", server.createTaskHandler)
-	mux.HandleFunc("GET /task/", server.getAllTasksHandler)
-	mux.HandleFunc("DELETE /task/", server.deleteAllTasksHandler)
-
-	// Single-task routes.
-	mux.HandleFunc("GET /task/{id}", server.getTaskHandler)
-	mux.HandleFunc("DELETE /task/{id}", server.deleteTaskHandler)
+	// Task collection and single-task routes, grouped under /task.
+	r.Route("/task", func(r chi.Router) {
+		r.Post("/", server.createTaskHandler)
+		r.Get("/", server.getAllTasksHandler)
+		r.Delete("/", server.deleteAllTasksHandler)
+		r.Get("/{id}", server.getTaskHandler)
+		r.Delete("/{id}", server.deleteTaskHandler)
+	})
 
 	// Query routes.
-	mux.HandleFunc("GET /tag/{tag}", server.tagHandler)
-	mux.HandleFunc("GET /due/{year}/{month}/{day}", server.dueHandler)
+	r.Get("/tag/{tag}", server.tagHandler)
+	r.Get("/due/{year}/{month}/{day}", server.dueHandler)
 
 	port := os.Getenv("SERVERPORT")
 	if port == "" {
@@ -155,5 +157,5 @@ func main() {
 
 	addr := "localhost:" + port
 	log.Printf("server listening on %s", addr)
-	log.Fatal(http.ListenAndServe(addr, mux))
+	log.Fatal(http.ListenAndServe(addr, r))
 }
