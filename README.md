@@ -1,5 +1,7 @@
 # go-rest-task-api
 
+![CI](https://github.com/thefcan/go-rest-task-api/actions/workflows/ci.yml/badge.svg)
+
 A production-style **REST API for task management, written in Go** — starting from
 the [REST Servers in Go](https://eli.thegreenplace.net/2021/rest-servers-in-go-part-1-standard-library/)
 series and hardened into a secured, database-backed service.
