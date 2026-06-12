@@ -1,11 +1,12 @@
 // Command go-rest-task-api is a small REST server for managing tasks.
-// Routing uses the chi router (github.com/go-chi/chi/v5); the data layer and
-// JSON handling rely only on the standard library.
+// Routing uses the chi router (github.com/go-chi/chi/v5) with a production-style
+// middleware stack (request ID, real IP, structured logging, panic recovery,
+// timeout). The data layer and JSON handling rely only on the standard library.
 package main
 
 import (
 	"encoding/json"
-	"log"
+	"log/slog"
 	"mime"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/thefcan/go-rest-task-api/internal/taskstore"
 )
@@ -27,8 +29,6 @@ func NewTaskServer() *taskServer {
 }
 
 func (ts *taskServer) createTaskHandler(w http.ResponseWriter, req *http.Request) {
-	log.Printf("handling task create at %s\n", req.URL.Path)
-
 	// Local types to (de)serialize this endpoint's request/response.
 	type RequestTask struct {
 		Text string    `json:"text"`
@@ -63,13 +63,10 @@ func (ts *taskServer) createTaskHandler(w http.ResponseWriter, req *http.Request
 }
 
 func (ts *taskServer) getAllTasksHandler(w http.ResponseWriter, req *http.Request) {
-	log.Printf("handling get all tasks at %s\n", req.URL.Path)
 	renderJSON(w, ts.store.GetAllTasks())
 }
 
 func (ts *taskServer) getTaskHandler(w http.ResponseWriter, req *http.Request) {
-	log.Printf("handling get task at %s\n", req.URL.Path)
-
 	id, err := strconv.Atoi(chi.URLParam(req, "id"))
 	if err != nil {
 		http.Error(w, "invalid task id", http.StatusBadRequest)
@@ -84,8 +81,6 @@ func (ts *taskServer) getTaskHandler(w http.ResponseWriter, req *http.Request) {
 }
 
 func (ts *taskServer) deleteTaskHandler(w http.ResponseWriter, req *http.Request) {
-	log.Printf("handling delete task at %s\n", req.URL.Path)
-
 	id, err := strconv.Atoi(chi.URLParam(req, "id"))
 	if err != nil {
 		http.Error(w, "invalid task id", http.StatusBadRequest)
@@ -98,18 +93,14 @@ func (ts *taskServer) deleteTaskHandler(w http.ResponseWriter, req *http.Request
 }
 
 func (ts *taskServer) deleteAllTasksHandler(w http.ResponseWriter, req *http.Request) {
-	log.Printf("handling delete all tasks at %s\n", req.URL.Path)
 	ts.store.DeleteAllTasks()
 }
 
 func (ts *taskServer) tagHandler(w http.ResponseWriter, req *http.Request) {
-	log.Printf("handling tasks by tag at %s\n", req.URL.Path)
 	renderJSON(w, ts.store.GetTasksByTag(chi.URLParam(req, "tag")))
 }
 
 func (ts *taskServer) dueHandler(w http.ResponseWriter, req *http.Request) {
-	log.Printf("handling tasks by due at %s\n", req.URL.Path)
-
 	year, errY := strconv.Atoi(chi.URLParam(req, "year"))
 	month, errM := strconv.Atoi(chi.URLParam(req, "month"))
 	day, errD := strconv.Atoi(chi.URLParam(req, "day"))
@@ -134,8 +125,17 @@ func renderJSON(w http.ResponseWriter, v any) {
 }
 
 func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+
 	server := NewTaskServer()
 	r := chi.NewRouter()
+
+	// Production-style middleware stack (outermost first).
+	r.Use(middleware.RequestID)
+	r.Use(middleware.RealIP)
+	r.Use(requestLogger(logger))
+	r.Use(middleware.Recoverer)
+	r.Use(middleware.Timeout(15 * time.Second))
 
 	// Task collection and single-task routes, grouped under /task.
 	r.Route("/task", func(r chi.Router) {
@@ -154,8 +154,11 @@ func main() {
 	if port == "" {
 		port = "8080"
 	}
-
 	addr := "localhost:" + port
-	log.Printf("server listening on %s", addr)
-	log.Fatal(http.ListenAndServe(addr, r))
+
+	logger.Info("server listening", "addr", addr)
+	if err := http.ListenAndServe(addr, r); err != nil {
+		logger.Error("server stopped", "error", err)
+		os.Exit(1)
+	}
 }

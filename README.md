@@ -10,13 +10,17 @@ series, evolving from the standard library up to a fully featured service.
   (`sync.Mutex`), JSON (de)serialization, strict `Content-Type` handling, and
   HTTP routing with the **chi** router — lightweight, idiomatic and fully
   `net/http`-compatible.
+- **Production middleware stack**: request ID, real IP, **panic recovery**,
+  request timeout, and **structured JSON logging** via the standard `log/slog`
+  (observability you can ship).
 - Real dependency management (`go.mod` / `go.sum`, `go get`).
-- Foundation for the high-value next steps: middleware, JWT auth, OpenAPI.
+- Foundation for the high-value next steps: JWT auth, OpenAPI.
 
 ## Architecture
 ```
 go-rest-task-api/
-├── main.go                    # HTTP server: chi routing + handlers (transport layer)
+├── main.go                    # server wiring: router, middleware stack, routes
+├── middleware.go              # structured (slog) request-logging middleware
 └── internal/
     └── taskstore/
         └── taskstore.go       # concurrency-safe in-memory store (data layer)
@@ -38,8 +42,11 @@ used in larger production services.
 ## Run
 ```bash
 go run .
-# server listening on localhost:8080   (override with SERVERPORT)
+# {"level":"INFO","msg":"server listening","addr":"localhost:8080"}
+# override the port with SERVERPORT
 ```
+Every request is logged as a structured JSON line (method, path, status, bytes,
+duration, request ID, remote IP).
 
 ## Try it
 ```bash
@@ -56,9 +63,9 @@ curl -s localhost:8080/tag/go       # by tag
 ## Roadmap — the 7 parts
 - [x] **Part 1 — Standard library**: in-memory store + `net/http` routing
 - [x] **Part 2 — Router (chi)**: dependency management + grouped routes
-- [ ] Part 3 — Web framework (Gin)
+- [ ] Part 3 — Web framework (Gin) — *skipped: chi already covers routing well*
 - [ ] Part 4 — OpenAPI & Swagger
-- [ ] Part 5 — Middleware (logging, panic recovery)
+- [x] **Part 5 — Middleware**: request ID, real IP, panic recovery, timeout, structured logging
 - [ ] Part 6 — Authentication (JWT)
 - [ ] Part 7 — GraphQL
 
