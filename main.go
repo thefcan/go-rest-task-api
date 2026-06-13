@@ -197,6 +197,13 @@ func main() {
 	defer cleanup()
 
 	server := NewTaskServer(store, authenticator)
+
+	gqlHandler, err := server.graphqlHandler()
+	if err != nil {
+		logger.Error("could not build graphql schema", "error", err)
+		os.Exit(1)
+	}
+
 	r := chi.NewRouter()
 
 	// Production-style middleware stack (outermost first).
@@ -227,6 +234,9 @@ func main() {
 
 		r.Get("/tag/{tag}", server.tagHandler)
 		r.Get("/due/{year}/{month}/{day}", server.dueHandler)
+
+		// GraphQL endpoint (queries + mutations) over the same Store.
+		r.Handle("/graphql", gqlHandler)
 	})
 
 	port := os.Getenv("SERVERPORT")
