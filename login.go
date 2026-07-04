@@ -60,21 +60,21 @@ func (ts *taskServer) loginHandler(w http.ResponseWriter, req *http.Request) {
 	dec := json.NewDecoder(req.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&lr); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
 	if !ts.users.valid(lr.Username, lr.Password) {
-		http.Error(w, "invalid credentials", http.StatusUnauthorized)
+		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
 
 	token, err := ts.auth.GenerateToken(lr.Username)
 	if err != nil {
-		http.Error(w, "could not issue token", http.StatusInternalServerError)
+		writeError(w, http.StatusInternalServerError, "could not issue token")
 		return
 	}
-	renderJSON(w, loginResponse{Token: token})
+	writeJSON(w, http.StatusOK, loginResponse{Token: token})
 }
 
 // authMiddleware rejects requests without a valid Bearer token and stores the
@@ -83,12 +83,12 @@ func (ts *taskServer) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		token, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
 		if !ok || token == "" {
-			http.Error(w, "missing or malformed Authorization header", http.StatusUnauthorized)
+			writeError(w, http.StatusUnauthorized, "missing or malformed Authorization header")
 			return
 		}
 		username, err := ts.auth.Verify(token)
 		if err != nil {
-			http.Error(w, "invalid or expired token", http.StatusUnauthorized)
+			writeError(w, http.StatusUnauthorized, "invalid or expired token")
 			return
 		}
 		ctx := context.WithValue(req.Context(), userContextKey, username)

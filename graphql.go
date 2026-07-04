@@ -26,6 +26,19 @@ func (ts *taskServer) graphqlHandler() (http.Handler, error) {
 	}), nil
 }
 
+// rfc3339Field returns a String field that renders a task timestamp as RFC3339.
+func rfc3339Field(get func(taskstore.Task) time.Time) *graphql.Field {
+	return &graphql.Field{
+		Type: graphql.String,
+		Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			if t, ok := p.Source.(taskstore.Task); ok {
+				return get(t).Format(time.RFC3339), nil
+			}
+			return nil, nil
+		},
+	}
+}
+
 // graphqlSchema describes the Task graph over the same Store used by the REST
 // API, so REST and GraphQL share a single source of truth.
 func (ts *taskServer) graphqlSchema() (graphql.Schema, error) {
@@ -35,15 +48,18 @@ func (ts *taskServer) graphqlSchema() (graphql.Schema, error) {
 			"id":   &graphql.Field{Type: graphql.Int},
 			"text": &graphql.Field{Type: graphql.String},
 			"tags": &graphql.Field{Type: graphql.NewList(graphql.String)},
-			"due": &graphql.Field{
+			"status": &graphql.Field{
 				Type: graphql.String,
 				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 					if t, ok := p.Source.(taskstore.Task); ok {
-						return t.Due.Format(time.RFC3339), nil
+						return string(t.Status), nil
 					}
 					return nil, nil
 				},
 			},
+			"due":       rfc3339Field(func(t taskstore.Task) time.Time { return t.Due }),
+			"createdAt": rfc3339Field(func(t taskstore.Task) time.Time { return t.CreatedAt }),
+			"updatedAt": rfc3339Field(func(t taskstore.Task) time.Time { return t.UpdatedAt }),
 		},
 	})
 
@@ -52,9 +68,29 @@ func (ts *taskServer) graphqlSchema() (graphql.Schema, error) {
 		Fields: graphql.Fields{
 			"tasks": &graphql.Field{
 				Type:        graphql.NewList(taskType),
-				Description: "List all tasks",
+				Description: "List tasks (optionally paginated and filtered by status)",
+				Args: graphql.FieldConfigArgument{
+					"limit":  &graphql.ArgumentConfig{Type: graphql.Int},
+					"offset": &graphql.ArgumentConfig{Type: graphql.Int},
+					"status": &graphql.ArgumentConfig{Type: graphql.String},
+				},
 				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
-					return ts.store.GetAllTasks(p.Context)
+					var lp taskstore.ListParams
+					if v, ok := p.Args["limit"].(int); ok {
+						lp.Limit = v
+					}
+					if v, ok := p.Args["offset"].(int); ok {
+						lp.Offset = v
+					}
+					if v, ok := p.Args["status"].(string); ok && v != "" {
+						s := taskstore.Status(v)
+						if !s.Valid() {
+							return nil, fmt.Errorf("invalid status (want todo, doing or done)")
+						}
+						lp.Status = &s
+					}
+					tasks, _, err := ts.store.ListTasks(p.Context, lp)
+					return tasks, err
 				},
 			},
 			"task": &graphql.Field{
@@ -89,7 +125,7 @@ func (ts *taskServer) graphqlSchema() (graphql.Schema, error) {
 		Fields: graphql.Fields{
 			"createTask": &graphql.Field{
 				Type:        taskType,
-				Description: "Create a task (due is RFC3339)",
+				Description: "Create a task (due is RFC3339); starts in status todo",
 				Args: graphql.FieldConfigArgument{
 					"text": &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.String)},
 					"tags": &graphql.ArgumentConfig{Type: graphql.NewList(graphql.String)},
@@ -100,17 +136,48 @@ func (ts *taskServer) graphqlSchema() (graphql.Schema, error) {
 					if err != nil {
 						return nil, fmt.Errorf("invalid due (want RFC3339): %w", err)
 					}
-					var tags []string
-					if raw, ok := p.Args["tags"].([]interface{}); ok {
-						for _, t := range raw {
-							tags = append(tags, t.(string))
+					tags := stringList(p.Args["tags"])
+					return ts.store.CreateTask(p.Context, p.Args["text"].(string), tags, due)
+				},
+			},
+			"updateTask": &graphql.Field{
+				Type:        taskType,
+				Description: "Partially update a task; only the provided fields change",
+				Args: graphql.FieldConfigArgument{
+					"id":     &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.Int)},
+					"text":   &graphql.ArgumentConfig{Type: graphql.String},
+					"tags":   &graphql.ArgumentConfig{Type: graphql.NewList(graphql.String)},
+					"due":    &graphql.ArgumentConfig{Type: graphql.String},
+					"status": &graphql.ArgumentConfig{Type: graphql.String},
+				},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					var upd taskstore.TaskUpdate
+					if v, ok := p.Args["text"].(string); ok {
+						upd.Text = &v
+					}
+					if _, ok := p.Args["tags"]; ok {
+						tags := stringList(p.Args["tags"])
+						upd.Tags = &tags
+					}
+					if v, ok := p.Args["due"].(string); ok {
+						due, err := time.Parse(time.RFC3339, v)
+						if err != nil {
+							return nil, fmt.Errorf("invalid due (want RFC3339): %w", err)
 						}
+						upd.Due = &due
 					}
-					id, err := ts.store.CreateTask(p.Context, p.Args["text"].(string), tags, due)
-					if err != nil {
-						return nil, err
+					if v, ok := p.Args["status"].(string); ok {
+						s := taskstore.Status(v)
+						if !s.Valid() {
+							return nil, fmt.Errorf("invalid status (want todo, doing or done)")
+						}
+						upd.Status = &s
 					}
-					return ts.store.GetTask(p.Context, id)
+					t, err := ts.store.UpdateTask(p.Context, p.Args["id"].(int), upd)
+					if errors.Is(err, taskstore.ErrNotFound) {
+						return nil, nil
+					}
+					return t, err
 				},
 			},
 			"deleteTask": &graphql.Field{
@@ -137,4 +204,19 @@ func (ts *taskServer) graphqlSchema() (graphql.Schema, error) {
 		Query:    queryType,
 		Mutation: mutationType,
 	})
+}
+
+// stringList converts a GraphQL list argument to a []string.
+func stringList(arg interface{}) []string {
+	raw, ok := arg.([]interface{})
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, v := range raw {
+		if s, ok := v.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
 }

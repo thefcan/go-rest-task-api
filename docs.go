@@ -14,13 +14,13 @@ var openAPISpec []byte
 // openAPIHandler serves the raw OpenAPI document.
 func openAPIHandler(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/yaml")
-	w.Write(openAPISpec)
+	_, _ = w.Write(openAPISpec)
 }
 
 // swaggerUIHandler serves a minimal Swagger UI page that renders the spec.
 func swaggerUIHandler(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write([]byte(swaggerUIPage))
+	_, _ = w.Write([]byte(swaggerUIPage))
 }
 
 const swaggerUIPage = `<!DOCTYPE html>

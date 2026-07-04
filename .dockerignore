@@ -3,6 +3,9 @@
 .claude
 .gitignore
 .dockerignore
+.golangci.yml
 Dockerfile
 docker-compose.yml
+render.yaml
+docs
 *.md
