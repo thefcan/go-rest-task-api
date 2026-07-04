@@ -1,0 +1,16 @@
+# Render Blueprint — one-click deploy of the API in its zero-dependency
+# in-memory mode (no database required, so it runs on the free plan).
+#
+# Deploy: push this repo to GitHub and click "New + > Blueprint" on Render, or
+# use the "Deploy to Render" button in the README. To use PostgreSQL instead,
+# add a Render Postgres instance and set DATABASE_URL on the service.
+services:
+  - type: web
+    name: go-rest-task-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    envVars:
+      - key: JWT_SECRET
+        generateValue: true # Render generates a strong random secret
