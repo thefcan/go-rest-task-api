@@ -1,0 +1,25 @@
+version: "2"
+
+run:
+  timeout: 5m
+  build-tags:
+    - integration
+
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - bodyclose # HTTP response bodies are closed
+    - errorlint # errors compared with errors.Is/As, not ==
+    - misspell # spelling in comments and strings
+    - unconvert # no redundant type conversions
+  exclusions:
+    rules:
+      # Tests may ignore errors from helpers and decode calls for brevity.
+      - path: _test\.go
+        linters:
+          - errcheck
+          - bodyclose
+
+formatters:
+  enable:
+    - gofmt
